@@ -11,6 +11,7 @@ import Extrato from "../pages/Extrato";
 import Dashboard from "../pages/Dashboard";
 import Metas from "../pages/GoalChart";
 import EsqueceuSenha from "../pages/EsqueceuSenha";
+import RedefinirSenha from "../pages/RedefinirSenha";
 import Perfil from '../pages/Perfil';
 import CursosList from '../pages/Cursos/CursosList';
 import Curso from "../pages/Cursos/CursoPage";
@@ -43,6 +44,8 @@ const router = createBrowserRouter(
       <Route path="planos" element={<ProtectedRoute><Planos /></ProtectedRoute>} />
 
       <Route path="EsqueceuSenha" element={<EsqueceuSenha />} />
+
+      <Route path="redefinir-senha" element={<RedefinirSenha />} />
     </Route>
   )
 );

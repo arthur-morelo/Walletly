@@ -7,7 +7,7 @@ const DailyBalanceTable = ({ dados }) => {
         <thead className="bg-gray-200">
           <tr>
             <th className="py-2 px-4 text-sm font-semibold text-gray-600">
-              Saldos do Mês
+              Resultado acumulado do mês
             </th>
           </tr>
         </thead>

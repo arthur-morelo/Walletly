@@ -14,4 +14,5 @@ import com.proint.walletly.model.User;
 public interface MetaRepository extends JpaRepository<Meta, Long> {
     List<Meta> findByUserId(Long userId);
     Page<Meta> findByUser(User user, Pageable pageable);
+    java.util.Optional<Meta> findByIdAndUser(Long id, User user);
 }

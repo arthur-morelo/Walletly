@@ -9,7 +9,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "extrato_history")
+@Table(name = "extrato_history", schema = "public")
 @AllArgsConstructor
 @NoArgsConstructor
 @Builder

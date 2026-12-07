@@ -17,7 +17,7 @@ const IncomeExpenseChart = ({ dados }) => {
       <BarChart data={dados}>
         <CartesianGrid strokeDasharray="3 3" />
         <YAxis />
-        <Tooltip formatter={(value) => `R$ ${value.toFixed(2)}`} />
+        <Tooltip formatter={(value) => `R$ ${Number(value).toFixed(2)}`} />
         <Legend />
         <ReferenceLine y={0} stroke="#000" />
         <Bar dataKey="receitas" fill="#22C55E" />

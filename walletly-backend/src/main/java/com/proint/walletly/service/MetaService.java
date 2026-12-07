@@ -3,7 +3,9 @@ package com.proint.walletly.service;
 import com.proint.walletly.dto.meta.MetaDTO;
 import com.proint.walletly.mapper.MetaMapper;
 import com.proint.walletly.model.Meta;
+import com.proint.walletly.model.User;
 import com.proint.walletly.repository.MetaRepository;
+import jakarta.persistence.EntityNotFoundException;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -37,7 +39,8 @@ public class MetaService {
     }
 
     public Optional<MetaDTO> findById(Long id) {
-        return metaRepository.findById(id)
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        return metaRepository.findByIdAndUser(id, usuarioLogado)
                 .map(metaMapper::toDTO);
     }
 
@@ -48,14 +51,18 @@ public class MetaService {
     }
 
     public MetaDTO update(Long id, MetaDTO dto) {
-        Meta meta = metaRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Meta não encontrada com o ID " + id));
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        Meta meta = metaRepository.findByIdAndUser(id, usuarioLogado)
+                .orElseThrow(() -> new EntityNotFoundException("Meta não encontrada"));
         metaMapper.updateEntityFromDTO(dto, meta);
         Meta updated = metaRepository.save(meta);
         return metaMapper.toDTO(updated);
     }
 
     public void deleteById(Long id) {
-        metaRepository.deleteById(id);
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        Meta meta = metaRepository.findByIdAndUser(id, usuarioLogado)
+                .orElseThrow(() -> new EntityNotFoundException("Meta não encontrada"));
+        metaRepository.delete(meta);
     }
 }

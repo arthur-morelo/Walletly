@@ -10,6 +10,8 @@ import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
+import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 
 @RestController
 @RequestMapping("/dashboard")
@@ -39,5 +41,15 @@ public class DashboardController {
         
         List<ResumoMensalDTO> resumo = dashboardService.getResumoMensal(user.getId());
         return ResponseEntity.ok(resumo);
+    }
+
+    @GetMapping("/ofx")
+    public ResponseEntity<?> getOfxDashboard(@RequestParam(required = false) String mes) {
+        try {
+            YearMonth selectedMonth = mes == null || mes.isBlank() ? null : YearMonth.parse(mes);
+            return ResponseEntity.ok(dashboardService.getOfxDashboard(selectedMonth));
+        } catch (DateTimeParseException exception) {
+            return ResponseEntity.badRequest().body("O mês deve estar no formato AAAA-MM.");
+        }
     }
 }

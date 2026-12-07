@@ -2,7 +2,6 @@ package com.proint.walletly.controller;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Optional;
 
 import com.proint.walletly.model.User;
 import com.proint.walletly.repository.UserRepository;
@@ -18,13 +17,15 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.proint.walletly.service.AuthService;
+import com.proint.walletly.service.PasswordResetService;
 import com.proint.walletly.utils.LoginRequest;
 import com.proint.walletly.utils.SignupRequest;
+import com.proint.walletly.dto.auth.PasswordResetRequest;
+import com.proint.walletly.dto.auth.PasswordResetConfirmRequest;
 
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 
-import org.springframework.security.crypto.password.PasswordEncoder;
 
 @RestController
 @RequestMapping("/auth")
@@ -33,12 +34,12 @@ public class AuthController {
     
     private final AuthService authService;
     private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
+    private final PasswordResetService passwordResetService;
 
-    public AuthController(AuthService authService, UserRepository userRepository, PasswordEncoder passwordEncoder) {
+    public AuthController(AuthService authService, UserRepository userRepository, PasswordResetService passwordResetService) {
         this.authService = authService;
         this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
+        this.passwordResetService = passwordResetService;
     }
     
     @PostMapping("/login")
@@ -108,16 +109,21 @@ public class AuthController {
         return ResponseEntity.ok("Funciona pae");
     }
 
-    @GetMapping("/force-paid")
-    public ResponseEntity<String> forcePaid() {
-        Optional<User> optUser = userRepository.findByEmail("asd@gmail.com");
-        if (optUser.isPresent()) {
-            User user = optUser.get();
-            user.setRole(com.proint.walletly.model.enums.RoleEnum.PAID);
-            user.setPassword(passwordEncoder.encode("123456"));
-            userRepository.save(user);
-            return ResponseEntity.ok("Role atualizada para PAID e senha resetada para 123456 com sucesso!");
+    @PostMapping("/password-recovery")
+    public ResponseEntity<Map<String, String>> requestPasswordRecovery(@Valid @RequestBody PasswordResetRequest request) {
+        try {
+            passwordResetService.requestReset(request.email());
+        } catch (Exception exception) {
+            // Do not reveal whether the account exists or whether email delivery succeeded.
+            System.err.println("Falha ao processar solicitação de recuperação de senha.");
         }
-        return ResponseEntity.badRequest().body("Usuário asd@gmail.com não encontrado no banco.");
+        return ResponseEntity.ok(Map.of("message", "Se o e-mail estiver cadastrado, você receberá instruções para redefinir sua senha."));
     }
+
+    @PostMapping("/password-reset")
+    public ResponseEntity<Map<String, String>> resetPassword(@Valid @RequestBody PasswordResetConfirmRequest request) {
+        passwordResetService.resetPassword(request.token(), request.password());
+        return ResponseEntity.ok(Map.of("message", "Senha redefinida com sucesso."));
+    }
+
 }

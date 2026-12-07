@@ -6,6 +6,7 @@ import com.proint.walletly.dto.transacao.TransacaoGroupedDTO;
 import com.proint.walletly.mapper.TransacaoMapper;
 import com.proint.walletly.model.Transacao;
 import com.proint.walletly.repository.TransacaoRepository;
+import com.proint.walletly.repository.ExtratoHistoryRepository;
 import com.proint.walletly.utils.TransacaoSpecification;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -24,12 +25,16 @@ public class TransacaoService {
     private final TransacaoRepository transacaoRepository;
     private final TransacaoMapper transacaoMapper;
     private final com.proint.walletly.utils.SecurityUtils securityUtils;
+    private final ExtratoHistoryRepository extratoHistoryRepository;
 
     @Autowired
-    public TransacaoService(TransacaoRepository transacaoRepository, TransacaoMapper transacaoMapper, com.proint.walletly.utils.SecurityUtils securityUtils) {
+    public TransacaoService(TransacaoRepository transacaoRepository, TransacaoMapper transacaoMapper,
+                            com.proint.walletly.utils.SecurityUtils securityUtils,
+                            ExtratoHistoryRepository extratoHistoryRepository) {
         this.transacaoRepository = transacaoRepository;
         this.transacaoMapper = transacaoMapper;
         this.securityUtils = securityUtils;
+        this.extratoHistoryRepository = extratoHistoryRepository;
     }
 
     public TransacaoDTO save(TransacaoDTO dto) {
@@ -41,6 +46,10 @@ public class TransacaoService {
 
     @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public void salvarTransacaoIsolada(Transacao transacao) {
+        if (transacao.getExtratoHistory() != null) {
+            Long historyId = transacao.getExtratoHistory().getId();
+            transacao.setExtratoHistory(extratoHistoryRepository.getReferenceById(historyId));
+        }
         transacaoRepository.save(transacao);
     }
 

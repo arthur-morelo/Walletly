@@ -26,7 +26,7 @@ public abstract class MetaMapper {
 
     public abstract List<MetaDTO> toDTOList(List<Meta> entities);
 
-    @Mapping(target = "user", expression = "java(getUser(dto.usuarioId()))")
+    @Mapping(target = "user", ignore = true)
     @Mapping(target = "id", ignore = true)
     public abstract void updateEntityFromDTO(MetaDTO dto, @MappingTarget Meta entity);
 

@@ -25,6 +25,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -32,6 +33,9 @@ public class ExtratoService {
 
     @Autowired
     private ExtratoHistoryRepository extratoHistoryRepository;
+
+    @Autowired
+    private ExtratoHistoryPersistenceService extratoHistoryPersistenceService;
 
     @Autowired
     private TransacaoRepository transacaoRepository;
@@ -51,7 +55,6 @@ public class ExtratoService {
     @Autowired
     private com.proint.walletly.repository.UserRepository userRepository;
 
-    @Transactional
     public ExtratoHistory uploadExtrato(MultipartFile file, User user) {
         User usuarioAtualizado = userRepository.findById(user.getId()).orElseThrow(() -> new RuntimeException("Usuário não encontrado"));
 
@@ -61,7 +64,8 @@ public class ExtratoService {
                 .user(usuarioAtualizado)
                 .build();
         
-        history = extratoHistoryRepository.save(history);
+        // Commit the parent row before child transactions are saved in their own transactions.
+        history = extratoHistoryPersistenceService.createAndCommit(history);
 
         try {
             try (InputStream is = file.getInputStream()) {
@@ -133,7 +137,7 @@ public class ExtratoService {
                             return categoriaRepository.save(novaCat);
                         });
 
-                int transacoesSalvas = 0;
+                List<ProcessamentoTransacoes> resultados = new ArrayList<>();
 
                 // Processa conta corrente
                 if (messageSet != null) {
@@ -143,7 +147,7 @@ public class ExtratoService {
                         for (BankStatementResponseTransaction response : bankResponses) {
                             BankStatementResponse statement = response.getMessage();
                             if (statement != null && statement.getTransactionList() != null && statement.getTransactionList().getTransactions() != null) {
-                                transacoesSalvas += processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history);
+                                resultados.add(processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history));
                             }
                         }
                     }
@@ -158,14 +162,35 @@ public class ExtratoService {
                         for (com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponseTransaction response : ccResponses) {
                             com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponse statement = response.getMessage();
                             if (statement != null && statement.getTransactionList() != null && statement.getTransactionList().getTransactions() != null) {
-                                transacoesSalvas += processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history);
+                                resultados.add(processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history));
                             }
                         }
                     }
                 }
                 
-                history.setStatus(ExtratoStatus.PROCESSADO);
-                history.setLogMessage("Arquivo processado com sucesso. " + transacoesSalvas + " transações geradas.");
+                int encontradas = resultados.stream().mapToInt(ProcessamentoTransacoes::encontradas).sum();
+                int salvas = resultados.stream().mapToInt(ProcessamentoTransacoes::salvas).sum();
+                int duplicadas = resultados.stream().mapToInt(ProcessamentoTransacoes::duplicadas).sum();
+                int falhas = resultados.stream().mapToInt(ProcessamentoTransacoes::falhas).sum();
+                String primeiraFalha = resultados.stream()
+                        .map(ProcessamentoTransacoes::primeiraFalha)
+                        .filter(mensagem -> mensagem != null && !mensagem.isBlank())
+                        .findFirst()
+                        .orElse(null);
+
+                if (encontradas == 0) {
+                    history.setStatus(ExtratoStatus.ERRO);
+                    history.setLogMessage("O OFX foi lido, mas não contém transações no extrato.");
+                } else if (salvas == 0 && falhas > 0 && duplicadas == 0) {
+                    history.setStatus(ExtratoStatus.ERRO);
+                    history.setLogMessage("Nenhuma transação pôde ser salva. Primeira falha: " + primeiraFalha);
+                } else {
+                    history.setStatus(ExtratoStatus.PROCESSADO);
+                    String mensagem = "Arquivo processado. " + salvas + " transações novas geradas.";
+                    if (duplicadas > 0) mensagem += " " + duplicadas + " duplicadas ignoradas.";
+                    if (falhas > 0) mensagem += " " + falhas + " falhas; primeira falha: " + primeiraFalha;
+                    history.setLogMessage(mensagem);
+                }
 
             }
         } catch (Exception e) {
@@ -174,13 +199,23 @@ public class ExtratoService {
             history.setLogMessage("Erro ao processar arquivo OFX: " + e.getMessage());
         }
 
-        return extratoHistoryRepository.save(history);
+        return extratoHistoryRepository.saveAndFlush(history);
     }
 
-    private int processTransactions(List<Transaction> transactions, Conta contaOfx, com.proint.walletly.model.Categoria categoriaPadrao, ExtratoHistory extratoHistory) {
+    private ProcessamentoTransacoes processTransactions(List<Transaction> transactions, Conta contaOfx, com.proint.walletly.model.Categoria categoriaPadrao, ExtratoHistory extratoHistory) {
         int salvos = 0;
+        int duplicadas = 0;
+        int falhas = 0;
+        String primeiraFalha = null;
         for (Transaction ofxTx : transactions) {
             try {
+                String fitId = ofxTx.getId();
+                if (fitId != null && !fitId.isBlank()
+                        && transacaoRepository.existsByConta_IdAndOfxFitid(contaOfx.getId(), fitId)) {
+                    duplicadas++;
+                    continue;
+                }
+
                 String descricao = ofxTx.getMemo();
                 if (descricao == null || descricao.isEmpty()) {
                     descricao = ofxTx.getName() != null ? ofxTx.getName() : "Transação OFX";
@@ -189,12 +224,12 @@ public class ExtratoService {
                     descricao = descricao.substring(0, 255);
                 }
                 
-                String tipoTransacao = ofxTx.getTransactionType().name();
-                if (tipoTransacao.length() > 10) {
-                    tipoTransacao = tipoTransacao.substring(0, 10);
+                if (ofxTx.getAmount() == null || ofxTx.getDatePosted() == null) {
+                    throw new IllegalArgumentException("A transação não contém valor ou data de lançamento.");
                 }
-
-                BigDecimal valor = BigDecimal.valueOf(Math.abs(ofxTx.getAmount()));
+                double valorOfx = ofxTx.getAmount();
+                String tipoTransacao = valorOfx < 0 ? "DESPESA" : "RECEITA";
+                BigDecimal valor = BigDecimal.valueOf(Math.abs(valorOfx));
                 if (valor.compareTo(new BigDecimal("0.01")) < 0) {
                     continue; // Pula transações com valor zero (evita erro no @DecimalMin)
                 }
@@ -207,17 +242,23 @@ public class ExtratoService {
                     .tipoTransacao(tipoTransacao)
                     .dataTransacao(ofxTx.getDatePosted().toInstant().atZone(ZoneId.systemDefault()).toLocalDate())
                     .extratoHistory(extratoHistory)
+                    .ofxFitid(fitId)
                     .build();
                 
                 transacaoService.salvarTransacaoIsolada(tx);
                 salvos++;
             } catch (Exception e) {
-                System.err.println("[OFX-INFO] Erro ao processar transação individual: " + e.getMessage());
-                e.printStackTrace();
+                falhas++;
+                if (primeiraFalha == null) {
+                    primeiraFalha = e.getClass().getSimpleName() + ": " + e.getMessage();
+                }
+                System.err.println("[OFX-INFO] Falha ao salvar lançamento: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
-        return salvos;
+        return new ProcessamentoTransacoes(transactions.size(), salvos, duplicadas, falhas, primeiraFalha);
     }
+
+    private record ProcessamentoTransacoes(int encontradas, int salvas, int duplicadas, int falhas, String primeiraFalha) {}
 
     @Transactional(readOnly = true)
     public List<ExtratoHistory> getHistory(User user) {

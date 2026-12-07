@@ -1,32 +1,26 @@
 import React from "react";
 import {
-  BarChart,
-  Bar,
+  AreaChart,
+  Area,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
   Legend,
-  ResponsiveContainer,
+  ResponsiveContainer
 } from "recharts";
 
 const ExpenseChart = ({ dados }) => {
-  const chartData = dados || [];
-
-  if (chartData.length === 0) {
-    return <div className="text-center p-4 text-gray-500">Nenhum dado disponível para o gráfico.</div>;
-  }
-
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={chartData}>
-        <CartesianGrid strokeDasharray="3 3" />
+      <AreaChart data={dados} margin={{ top: 20, right: 30, left: 20, bottom: 5 }}>
+        <CartesianGrid strokeDasharray="3 3" vertical={false} />
         <XAxis dataKey="mes" />
-        <YAxis />
-        <Tooltip formatter={(value) => `R$ ${value.toFixed(2)}`} />
+        <YAxis tickFormatter={(value) => `R$ ${value}`} />
+        <Tooltip formatter={(value) => `R$ ${Number(value).toFixed(2)}`} labelStyle={{ color: 'black' }} />
         <Legend />
-        <Bar dataKey="gastos" fill="#EF4444" name="Gastos" />
-      </BarChart>
+        <Area type="monotone" dataKey="gastos" name="Gastos/Despesas" stroke="#EF4444" fill="#FCA5A5" />
+      </AreaChart>
     </ResponsiveContainer>
   );
 };

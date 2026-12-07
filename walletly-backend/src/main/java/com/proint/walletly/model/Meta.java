@@ -29,16 +29,16 @@ public class Meta {
     @NotNull(message = "O usuário é obrigatório")
     private User user;
 
-    @Column(name = "name", nullable = false)
+    @Column(name = "nome", nullable = false)
     @NotBlank(message = "O nome da meta é obrigatório")
-    private String name;
+    private String nome;
 
-    @Column(name = "goal_value", nullable = false, precision = 15, scale = 2)
+    @Column(name = "valor_meta", nullable = false, precision = 15, scale = 2)
     @NotNull(message = "O valor da meta é obrigatório")
-    @DecimalMin(value = "0.01", message = "O valor da meta deve ser maior que zero")
-    private BigDecimal goalValue;
+    @DecimalMin(value = "0.01", message = "O valor deve ser maior que zero")
+    private BigDecimal valorMeta;
 
-    @Column(name = "saved_value", precision = 15, scale = 2)
-    @Builder.Default
-    private BigDecimal savedValue = BigDecimal.ZERO;
+    @Column(name = "valor_atual", nullable = false, precision = 15, scale = 2)
+    @NotNull(message = "O valor atual é obrigatório")
+    private BigDecimal valorAtual;
 }

@@ -1,21 +1,21 @@
 package com.proint.walletly.service;
 
-import com.proint.walletly.dto.ExtratoHistoryDTO;
-import com.proint.walletly.mapper.ExtratoHistoryMapper;
 import com.proint.walletly.model.Conta;
 import com.proint.walletly.model.ExtratoHistory;
 import com.proint.walletly.model.Transacao;
 import com.proint.walletly.model.User;
+import com.proint.walletly.model.enums.ExtratoStatus;
 import com.proint.walletly.repository.ContaRepository;
 import com.proint.walletly.repository.ExtratoHistoryRepository;
 import com.proint.walletly.repository.TransacaoRepository;
 import com.webcohesion.ofx4j.domain.data.MessageSetType;
 import com.webcohesion.ofx4j.domain.data.ResponseEnvelope;
-import com.webcohesion.ofx4j.domain.data.banking.BankStatementResponseTransaction;
+import com.webcohesion.ofx4j.domain.data.ResponseMessageSet;
 import com.webcohesion.ofx4j.domain.data.banking.BankingResponseMessageSet;
+import com.webcohesion.ofx4j.domain.data.banking.BankStatementResponse;
+import com.webcohesion.ofx4j.domain.data.banking.BankStatementResponseTransaction;
 import com.webcohesion.ofx4j.domain.data.common.Transaction;
-import com.webcohesion.ofx4j.domain.data.creditcard.CreditCardResponseMessageSet;
-import com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponseTransaction;
+import com.webcohesion.ofx4j.domain.data.common.TransactionList;
 import com.webcohesion.ofx4j.io.AggregateUnmarshaller;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -24,166 +24,256 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.stream.Collectors;
 
 @Service
 public class ExtratoService {
 
-    private final ExtratoHistoryRepository extratoHistoryRepository;
-    private final ExtratoHistoryMapper extratoHistoryMapper;
-    private final ContaRepository contaRepository;
-    private final TransacaoRepository transacaoRepository;
+    @Autowired
+    private ExtratoHistoryRepository extratoHistoryRepository;
 
     @Autowired
-    public ExtratoService(ExtratoHistoryRepository extratoHistoryRepository,
-                          ExtratoHistoryMapper extratoHistoryMapper,
-                          ContaRepository contaRepository,
-                          TransacaoRepository transacaoRepository) {
-        this.extratoHistoryRepository = extratoHistoryRepository;
-        this.extratoHistoryMapper = extratoHistoryMapper;
-        this.contaRepository = contaRepository;
-        this.transacaoRepository = transacaoRepository;
-    }
+    private ExtratoHistoryPersistenceService extratoHistoryPersistenceService;
 
-    public List<ExtratoHistoryDTO> getHistory(Long userId) {
-        return extratoHistoryRepository.findByUsuarioIdOrderByUploadDateDesc(userId)
-                .stream()
-                .map(extratoHistoryMapper::toDTO)
-                .collect(Collectors.toList());
-    }
+    @Autowired
+    private TransacaoRepository transacaoRepository;
 
-    @Transactional
-    public void uploadOfx(MultipartFile file, User user) {
+    @Autowired
+    private TransacaoService transacaoService;
+
+    @Autowired
+    private ContaRepository contaRepository;
+
+    @Autowired
+    private com.proint.walletly.repository.InstituicaoFinanceiraRepository instituicaoRepository;
+
+    @Autowired
+    private com.proint.walletly.repository.CategoriaRepository categoriaRepository;
+
+    @Autowired
+    private com.proint.walletly.repository.UserRepository userRepository;
+
+    public ExtratoHistory uploadExtrato(MultipartFile file, User user) {
+        User usuarioAtualizado = userRepository.findById(user.getId()).orElseThrow(() -> new RuntimeException("Usuário não encontrado"));
+
         ExtratoHistory history = ExtratoHistory.builder()
-                .usuario(user)
                 .filename(file.getOriginalFilename())
-                .uploadDate(OffsetDateTime.now())
-                .status("PENDENTE")
+                .status(ExtratoStatus.PENDENTE)
+                .user(usuarioAtualizado)
                 .build();
-        // Salva inicialmente para obter o ID e ter o registro.
-        history = extratoHistoryRepository.save(history);
+        
+        // Commit the parent row before child transactions are saved in their own transactions.
+        history = extratoHistoryPersistenceService.createAndCommit(history);
 
-        try (InputStream is = file.getInputStream()) {
-            AggregateUnmarshaller<ResponseEnvelope> unmarshaller = new AggregateUnmarshaller<>(ResponseEnvelope.class);
-            ResponseEnvelope response = unmarshaller.unmarshal(is);
-            
-            Conta conta = contaRepository.findByUsuarioId(user.getId())
-                .stream().findFirst()
-                .orElseThrow(() -> new RuntimeException("Nenhuma conta encontrada para o usuário. Crie uma conta antes de importar extratos."));
-
-            int transacoesAdicionadas = 0;
-
-            // Transações de conta corrente ou poupança
-            BankingResponseMessageSet bankingResponse = (BankingResponseMessageSet) response.getMessageSet(MessageSetType.banking);
-            if (bankingResponse != null && bankingResponse.getStatementResponses() != null) {
-                for (BankStatementResponseTransaction statementResponse : bankingResponse.getStatementResponses()) {
-                    if (statementResponse.getMessage().getTransactionList() != null) {
-                        for (Transaction transaction : statementResponse.getMessage().getTransactionList().getTransactions()) {
-                            salvarTransacao(transaction, conta, history);
-                            transacoesAdicionadas++;
+        try {
+            try (InputStream is = file.getInputStream()) {
+                AggregateUnmarshaller<ResponseEnvelope> unmarshaller = new AggregateUnmarshaller<>(ResponseEnvelope.class);
+                ResponseEnvelope envelope = unmarshaller.unmarshal(is);
+                
+                ResponseMessageSet messageSet = envelope.getMessageSet(MessageSetType.banking);
+                ResponseMessageSet creditCardMessageSet = envelope.getMessageSet(MessageSetType.creditcard);
+                
+                if (messageSet == null && creditCardMessageSet == null) {
+                    throw new IllegalArgumentException("Arquivo OFX não contém dados bancários ou de cartão de crédito válidos.");
+                }
+                
+                String acctIdDoOfx = "Conta Padrão";
+                if (messageSet != null) {
+                    BankingResponseMessageSet bankMessageSet = (BankingResponseMessageSet) messageSet;
+                    List<BankStatementResponseTransaction> bankResponses = bankMessageSet.getStatementResponses();
+                    if (bankResponses != null && !bankResponses.isEmpty()) {
+                        BankStatementResponse statement = bankResponses.get(0).getMessage();
+                        if (statement != null && statement.getAccount() != null) {
+                            acctIdDoOfx = statement.getAccount().getAccountNumber();
+                        }
+                    }
+                } else if (creditCardMessageSet != null) {
+                    com.webcohesion.ofx4j.domain.data.creditcard.CreditCardResponseMessageSet ccMessageSet = 
+                        (com.webcohesion.ofx4j.domain.data.creditcard.CreditCardResponseMessageSet) creditCardMessageSet;
+                    List<com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponseTransaction> ccResponses = ccMessageSet.getStatementResponses();
+                    if (ccResponses != null && !ccResponses.isEmpty()) {
+                        com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponse statement = ccResponses.get(0).getMessage();
+                        if (statement != null && statement.getAccount() != null) {
+                            acctIdDoOfx = statement.getAccount().getAccountNumber();
                         }
                     }
                 }
-            }
 
-            // Transações de cartão de crédito
-            CreditCardResponseMessageSet creditCardResponse = (CreditCardResponseMessageSet) response.getMessageSet(MessageSetType.creditcard);
-            if (creditCardResponse != null && creditCardResponse.getStatementResponses() != null) {
-                for (CreditCardStatementResponseTransaction statementResponse : creditCardResponse.getStatementResponses()) {
-                    if (statementResponse.getMessage().getTransactionList() != null) {
-                        for (Transaction transaction : statementResponse.getMessage().getTransactionList().getTransactions()) {
-                            salvarTransacao(transaction, conta, history);
-                            transacoesAdicionadas++;
+                if (acctIdDoOfx == null || acctIdDoOfx.isEmpty()) {
+                    acctIdDoOfx = "Conta Padrão";
+                }
+
+                String finalAcctId = acctIdDoOfx;
+                Conta contaOfx = contaRepository.findByApelidoAndUsuario(finalAcctId, usuarioAtualizado)
+                        .orElseGet(() -> {
+                            System.out.println("[OFX-INFO] Conta " + finalAcctId + " não encontrada para o usuário. Criando automaticamente...");
+                            com.proint.walletly.model.InstituicaoFinanceira inst = instituicaoRepository.findByNome("Importado via OFX")
+                                    .orElseGet(() -> {
+                                        com.proint.walletly.model.InstituicaoFinanceira novaInst = com.proint.walletly.model.InstituicaoFinanceira.builder()
+                                                .nome("Importado via OFX")
+                                                .logoUrl("https://via.placeholder.com/150")
+                                                .build();
+                                        return instituicaoRepository.save(novaInst);
+                                    });
+
+                            Conta novaConta = Conta.builder()
+                                    .apelido(finalAcctId)
+                                    .instituicao(inst)
+                                    .saldoAtual(BigDecimal.ZERO)
+                                    .tipoConta("CORRENTE")
+                                    .usuario(usuarioAtualizado)
+                                    .build();
+                            return contaRepository.save(novaConta);
+                        });
+                
+                com.proint.walletly.model.Categoria categoriaPadrao = categoriaRepository.findByNome("Não Categorizado")
+                        .orElseGet(() -> {
+                            com.proint.walletly.model.Categoria novaCat = com.proint.walletly.model.Categoria.builder()
+                                    .nome("Não Categorizado")
+                                    .urlImagemCategoria("https://via.placeholder.com/150")
+                                    .build();
+                            return categoriaRepository.save(novaCat);
+                        });
+
+                List<ProcessamentoTransacoes> resultados = new ArrayList<>();
+
+                // Processa conta corrente
+                if (messageSet != null) {
+                    BankingResponseMessageSet bankMessageSet = (BankingResponseMessageSet) messageSet;
+                    List<BankStatementResponseTransaction> bankResponses = bankMessageSet.getStatementResponses();
+                    if (bankResponses != null) {
+                        for (BankStatementResponseTransaction response : bankResponses) {
+                            BankStatementResponse statement = response.getMessage();
+                            if (statement != null && statement.getTransactionList() != null && statement.getTransactionList().getTransactions() != null) {
+                                resultados.add(processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history));
+                            }
                         }
                     }
                 }
+
+                // Processa cartão de crédito
+                if (creditCardMessageSet != null) {
+                    com.webcohesion.ofx4j.domain.data.creditcard.CreditCardResponseMessageSet ccMessageSet = 
+                        (com.webcohesion.ofx4j.domain.data.creditcard.CreditCardResponseMessageSet) creditCardMessageSet;
+                    List<com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponseTransaction> ccResponses = ccMessageSet.getStatementResponses();
+                    if (ccResponses != null) {
+                        for (com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponseTransaction response : ccResponses) {
+                            com.webcohesion.ofx4j.domain.data.creditcard.CreditCardStatementResponse statement = response.getMessage();
+                            if (statement != null && statement.getTransactionList() != null && statement.getTransactionList().getTransactions() != null) {
+                                resultados.add(processTransactions(statement.getTransactionList().getTransactions(), contaOfx, categoriaPadrao, history));
+                            }
+                        }
+                    }
+                }
+                
+                int encontradas = resultados.stream().mapToInt(ProcessamentoTransacoes::encontradas).sum();
+                int salvas = resultados.stream().mapToInt(ProcessamentoTransacoes::salvas).sum();
+                int duplicadas = resultados.stream().mapToInt(ProcessamentoTransacoes::duplicadas).sum();
+                int falhas = resultados.stream().mapToInt(ProcessamentoTransacoes::falhas).sum();
+                String primeiraFalha = resultados.stream()
+                        .map(ProcessamentoTransacoes::primeiraFalha)
+                        .filter(mensagem -> mensagem != null && !mensagem.isBlank())
+                        .findFirst()
+                        .orElse(null);
+
+                if (encontradas == 0) {
+                    history.setStatus(ExtratoStatus.ERRO);
+                    history.setLogMessage("O OFX foi lido, mas não contém transações no extrato.");
+                } else if (salvas == 0 && falhas > 0 && duplicadas == 0) {
+                    history.setStatus(ExtratoStatus.ERRO);
+                    history.setLogMessage("Nenhuma transação pôde ser salva. Primeira falha: " + primeiraFalha);
+                } else {
+                    history.setStatus(ExtratoStatus.PROCESSADO);
+                    String mensagem = "Arquivo processado. " + salvas + " transações novas geradas.";
+                    if (duplicadas > 0) mensagem += " " + duplicadas + " duplicadas ignoradas.";
+                    if (falhas > 0) mensagem += " " + falhas + " falhas; primeira falha: " + primeiraFalha;
+                    history.setLogMessage(mensagem);
+                }
+
             }
-
-            if (transacoesAdicionadas == 0) {
-                throw new RuntimeException("Nenhuma transação encontrada no arquivo OFX.");
-            }
-
-            history.setStatus("PROCESSADO");
-            history.setLogMessage("Arquivo processado com sucesso. " + transacoesAdicionadas + " transações importadas.");
-            
-            recalcularSaldo(conta);
-
         } catch (Exception e) {
-            history.setStatus("ERRO");
-            history.setLogMessage("Erro ao processar arquivo: " + e.getMessage());
+            e.printStackTrace();
+            history.setStatus(ExtratoStatus.ERRO);
+            history.setLogMessage("Erro ao processar arquivo OFX: " + e.getMessage());
         }
-        extratoHistoryRepository.save(history);
+
+        return extratoHistoryRepository.saveAndFlush(history);
     }
 
-    private void salvarTransacao(Transaction ofxTx, Conta conta, ExtratoHistory history) {
-        BigDecimal amount = BigDecimal.valueOf(ofxTx.getAmount());
-        String tipo = amount.compareTo(BigDecimal.ZERO) >= 0 ? "RECEITA" : "DESPESA";
-        
-        BigDecimal absAmount = amount.abs();
-        
-        String desc = ofxTx.getMemo();
-        if (desc == null || desc.trim().isEmpty()) {
-            desc = ofxTx.getName();
-        }
-        if (desc == null || desc.trim().isEmpty()) {
-            desc = "Transação Importada";
-        }
+    private ProcessamentoTransacoes processTransactions(List<Transaction> transactions, Conta contaOfx, com.proint.walletly.model.Categoria categoriaPadrao, ExtratoHistory extratoHistory) {
+        int salvos = 0;
+        int duplicadas = 0;
+        int falhas = 0;
+        String primeiraFalha = null;
+        for (Transaction ofxTx : transactions) {
+            try {
+                String fitId = ofxTx.getId();
+                if (fitId != null && !fitId.isBlank()
+                        && transacaoRepository.existsByConta_IdAndOfxFitid(contaOfx.getId(), fitId)) {
+                    duplicadas++;
+                    continue;
+                }
 
-        LocalDate data = ofxTx.getDatePosted() != null 
-                ? ofxTx.getDatePosted().toInstant().atZone(ZoneId.systemDefault()).toLocalDate()
-                : LocalDate.now();
+                String descricao = ofxTx.getMemo();
+                if (descricao == null || descricao.isEmpty()) {
+                    descricao = ofxTx.getName() != null ? ofxTx.getName() : "Transação OFX";
+                }
+                if (descricao.length() > 255) {
+                    descricao = descricao.substring(0, 255);
+                }
+                
+                if (ofxTx.getAmount() == null || ofxTx.getDatePosted() == null) {
+                    throw new IllegalArgumentException("A transação não contém valor ou data de lançamento.");
+                }
+                double valorOfx = ofxTx.getAmount();
+                String tipoTransacao = valorOfx < 0 ? "DESPESA" : "RECEITA";
+                BigDecimal valor = BigDecimal.valueOf(Math.abs(valorOfx));
+                if (valor.compareTo(new BigDecimal("0.01")) < 0) {
+                    continue; // Pula transações com valor zero (evita erro no @DecimalMin)
+                }
 
-        Transacao transacao = Transacao.builder()
-                .conta(conta)
-                .descricao(desc.length() > 255 ? desc.substring(0, 255) : desc)
-                .valor(absAmount)
-                .tipoTransacao(tipo)
-                .dataTransacao(data)
-                .extratoHistory(history)
-                .build();
-
-        transacaoRepository.save(transacao);
-    }
-    
-    private void recalcularSaldo(Conta conta) {
-        List<Transacao> todas = transacaoRepository.findAllByContaId(conta.getId());
-        BigDecimal novoSaldo = BigDecimal.ZERO;
-        for (Transacao t : todas) {
-            if ("RECEITA".equals(t.getTipoTransacao())) {
-                novoSaldo = novoSaldo.add(t.getValor());
-            } else {
-                novoSaldo = novoSaldo.subtract(t.getValor());
+                Transacao tx = Transacao.builder()
+                    .conta(contaOfx)
+                    .categoria(categoriaPadrao)
+                    .descricao(descricao)
+                    .valor(valor)
+                    .tipoTransacao(tipoTransacao)
+                    .dataTransacao(ofxTx.getDatePosted().toInstant().atZone(ZoneId.systemDefault()).toLocalDate())
+                    .extratoHistory(extratoHistory)
+                    .ofxFitid(fitId)
+                    .build();
+                
+                transacaoService.salvarTransacaoIsolada(tx);
+                salvos++;
+            } catch (Exception e) {
+                falhas++;
+                if (primeiraFalha == null) {
+                    primeiraFalha = e.getClass().getSimpleName() + ": " + e.getMessage();
+                }
+                System.err.println("[OFX-INFO] Falha ao salvar lançamento: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             }
         }
-        conta.setSaldoAtual(novoSaldo);
-        conta.setDataUltimaSincronizacao(OffsetDateTime.now());
-        contaRepository.save(conta);
+        return new ProcessamentoTransacoes(transactions.size(), salvos, duplicadas, falhas, primeiraFalha);
+    }
+
+    private record ProcessamentoTransacoes(int encontradas, int salvas, int duplicadas, int falhas, String primeiraFalha) {}
+
+    @Transactional(readOnly = true)
+    public List<ExtratoHistory> getHistory(User user) {
+        return extratoHistoryRepository.findByUserOrderByUploadDateDesc(user);
     }
 
     @Transactional
-    public void deleteExtrato(Long id) {
-        extratoHistoryRepository.findById(id).ifPresent(history -> {
-            // Conta associada a este histórico. Como as transações podem estar associadas à mesma conta:
-            // Obtemos as transações associadas ao extrato para descobrir a conta
-            // Wait, to recalculate balance we need to know the conta before deleting.
-            Conta contaParaRecalcular = transacaoRepository.findAll().stream()
-                .filter(t -> t.getExtratoHistory() != null && t.getExtratoHistory().getId().equals(id))
-                .map(Transacao::getConta)
-                .findFirst().orElse(null);
-
-            extratoHistoryRepository.delete(history);
+    public void deleteExtrato(Long id, User user) {
+        ExtratoHistory history = extratoHistoryRepository.findById(id)
+            .orElseThrow(() -> new RuntimeException("Extrato não encontrado"));
             
-            // Recalcula o saldo após a exclusão (as transações vinculadas são excluídas no banco devido ao CASCADE)
-            // Se as transações ainda estiverem na sessão do hibernate, precisamos garantir o flush
-            transacaoRepository.flush();
-
-            if (contaParaRecalcular != null) {
-                recalcularSaldo(contaParaRecalcular);
-            }
-        });
+        if (!history.getUser().getId().equals(user.getId())) {
+            throw new RuntimeException("Acesso negado");
+        }
+        
+        extratoHistoryRepository.delete(history);
     }
 }

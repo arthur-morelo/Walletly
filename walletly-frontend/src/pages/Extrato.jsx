@@ -77,7 +77,7 @@ function ExtratosPage() {
     setUploadError("");
     const validExtensions = [".ofx"];
     const isValidExtension = validExtensions.some(ext => file.name.toLowerCase().endsWith(ext));
-
+    
     if (!isValidExtension && file.type !== "application/x-ofx" && file.type !== "text/sgml" && file.type !== "text/ofx") {
       setUploadError("Por favor, selecione apenas arquivos OFX.");
       return;
@@ -142,10 +142,11 @@ function ExtratosPage() {
         {/* Upload Area */}
         <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-200 mb-10">
           <h2 className="text-xl font-semibold mb-6">Enviar Extrato</h2>
-
+          
           <div
-            className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center transition-colors cursor-pointer ${isDragging ? "border-blue-500 bg-blue-50" : "border-gray-300 hover:border-blue-400 hover:bg-gray-50"
-              }`}
+            className={`border-2 border-dashed rounded-xl p-10 flex flex-col items-center justify-center transition-colors cursor-pointer ${
+              isDragging ? "border-blue-500 bg-blue-50" : "border-gray-300 hover:border-blue-400 hover:bg-gray-50"
+            }`}
             onDragOver={handleDragOver}
             onDragLeave={handleDragLeave}
             onDrop={handleDrop}
@@ -165,7 +166,7 @@ function ExtratosPage() {
             <p className="text-sm text-gray-500 mt-1">
               ou clique para selecionar do seu computador
             </p>
-
+            
             {isUploading && (
               <div className="mt-6 flex items-center text-blue-600">
                 <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-blue-600 mr-2"></div>
@@ -187,8 +188,8 @@ function ExtratosPage() {
           <div className="p-6 border-b border-gray-200">
             <h2 className="text-xl font-semibold">Histórico de Envios</h2>
           </div>
-
-          {history && history.length > 0 ? (
+          
+          {history.length > 0 ? (
             <div className="overflow-x-auto">
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">

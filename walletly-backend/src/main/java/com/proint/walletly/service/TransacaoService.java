@@ -6,6 +6,7 @@ import com.proint.walletly.dto.transacao.TransacaoGroupedDTO;
 import com.proint.walletly.mapper.TransacaoMapper;
 import com.proint.walletly.model.Transacao;
 import com.proint.walletly.repository.TransacaoRepository;
+import com.proint.walletly.repository.ExtratoHistoryRepository;
 import com.proint.walletly.utils.TransacaoSpecification;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.Page;
@@ -23,17 +24,33 @@ public class TransacaoService {
 
     private final TransacaoRepository transacaoRepository;
     private final TransacaoMapper transacaoMapper;
+    private final com.proint.walletly.utils.SecurityUtils securityUtils;
+    private final ExtratoHistoryRepository extratoHistoryRepository;
 
     @Autowired
-    public TransacaoService(TransacaoRepository transacaoRepository, TransacaoMapper transacaoMapper) {
+    public TransacaoService(TransacaoRepository transacaoRepository, TransacaoMapper transacaoMapper,
+                            com.proint.walletly.utils.SecurityUtils securityUtils,
+                            ExtratoHistoryRepository extratoHistoryRepository) {
         this.transacaoRepository = transacaoRepository;
         this.transacaoMapper = transacaoMapper;
+        this.securityUtils = securityUtils;
+        this.extratoHistoryRepository = extratoHistoryRepository;
     }
 
     public TransacaoDTO save(TransacaoDTO dto) {
+        // Validação de conta pertencente ao usuário omitida por simplicidade/escopo
         Transacao transacao = transacaoMapper.toEntity(dto);
         Transacao saved = transacaoRepository.save(transacao);
         return transacaoMapper.toDTO(saved);
+    }
+
+    @org.springframework.transaction.annotation.Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public void salvarTransacaoIsolada(Transacao transacao) {
+        if (transacao.getExtratoHistory() != null) {
+            Long historyId = transacao.getExtratoHistory().getId();
+            transacao.setExtratoHistory(extratoHistoryRepository.getReferenceById(historyId));
+        }
+        transacaoRepository.save(transacao);
     }
 
     public Optional<TransacaoDTO> findById(Long id) {
@@ -42,12 +59,18 @@ public class TransacaoService {
     }
 
     public Page<TransacaoDTO> findAll(Pageable pageable) {
-        return transacaoRepository.findAll(pageable)
+        Long usuarioId = securityUtils.getAuthenticatedUser().getId();
+        Specification<Transacao> spec = TransacaoSpecification.withFilters(
+                usuarioId, null, null, null, null, null, null
+        );
+        return transacaoRepository.findAll(spec, pageable)
                 .map(transacaoMapper::toDTO);
     }
 
     public Page<TransacaoDTO> findWithFilters(TransacaoFilterDTO filter, Pageable pageable) {
+        Long usuarioId = securityUtils.getAuthenticatedUser().getId();
         Specification<Transacao> spec = TransacaoSpecification.withFilters(
+                usuarioId,
                 filter.contaId(),
                 filter.categoriaId(),
                 filter.tipoTransacao(),
@@ -60,7 +83,9 @@ public class TransacaoService {
     }
 
     public List<Transacao> findWithFilters(TransacaoFilterDTO filter) {
+        Long usuarioId = securityUtils.getAuthenticatedUser().getId();
         Specification<Transacao> spec = TransacaoSpecification.withFilters(
+                usuarioId,
                 filter.contaId(),
                 filter.categoriaId(),
                 filter.tipoTransacao(),

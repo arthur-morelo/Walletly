@@ -1,45 +1,47 @@
 package com.proint.walletly.model;
 
+import com.proint.walletly.model.enums.ExtratoStatus;
 import jakarta.persistence.*;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Size;
 import lombok.*;
+import org.hibernate.envers.Audited;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
-import java.time.OffsetDateTime;
+import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "extrato_history", schema = "geral")
-@Data
+@Table(name = "extrato_history", schema = "public")
 @AllArgsConstructor
 @NoArgsConstructor
 @Builder
 @Getter
 @Setter
+@Audited
 public class ExtratoHistory {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "fk_usuario", nullable = false)
-    @NotNull(message = "O usuário é obrigatório")
-    private User usuario;
-
-    @Column(name = "filename", nullable = false, length = 255)
-    @NotBlank(message = "O nome do arquivo é obrigatório")
-    @Size(max = 255, message = "O nome do arquivo não pode ter mais de 255 caracteres")
+    @Column(nullable = false)
     private String filename;
 
     @Column(name = "upload_date", nullable = false)
-    @NotNull(message = "A data de upload é obrigatória")
-    private OffsetDateTime uploadDate;
+    private LocalDateTime uploadDate;
 
-    @Column(name = "status", nullable = false, length = 20)
-    @NotBlank(message = "O status é obrigatório")
-    private String status; // PENDENTE, PROCESSADO, ERRO
-
-    @Column(name = "log_message", columnDefinition = "TEXT")
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false)
+    private ExtratoStatus status;
+    
+    @Column(columnDefinition = "TEXT")
     private String logMessage;
+
+    @JsonIgnore
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "user_id", nullable = false)
+    private User user;
+
+    @PrePersist
+    protected void onCreate() {
+        this.uploadDate = LocalDateTime.now();
+    }
 }

@@ -5,73 +5,64 @@ import com.proint.walletly.mapper.MetaMapper;
 import com.proint.walletly.model.Meta;
 import com.proint.walletly.model.User;
 import com.proint.walletly.repository.MetaRepository;
-import lombok.RequiredArgsConstructor;
+import jakarta.persistence.EntityNotFoundException;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import java.math.BigDecimal;
-import java.util.List;
+import java.util.Optional;
 
 @Service
-@RequiredArgsConstructor
 public class MetaService {
 
     private final MetaRepository metaRepository;
     private final MetaMapper metaMapper;
-    private final AuthService authService;
+    private final com.proint.walletly.utils.SecurityUtils securityUtils;
 
-    @Transactional(readOnly = true)
-    public List<MetaDTO> findAllByUser() {
-        User user = authService.getAuthenticatedUser();
-        return metaMapper.toDTOList(metaRepository.findByUser(user));
+    @Autowired
+    public MetaService(MetaRepository metaRepository, MetaMapper metaMapper, com.proint.walletly.utils.SecurityUtils securityUtils) {
+        this.metaRepository = metaRepository;
+        this.metaMapper = metaMapper;
+        this.securityUtils = securityUtils;
     }
 
-    @Transactional(readOnly = true)
-    public MetaDTO findById(Long id) {
-        User user = authService.getAuthenticatedUser();
-        Meta meta = metaRepository.findById(id)
-                .filter(m -> m.getUser().getId().equals(user.getId()))
-                .orElseThrow(() -> new RuntimeException("Meta não encontrada ou acesso negado."));
-        return metaMapper.toDTO(meta);
+    public MetaDTO save(MetaDTO dto) {
+        System.out.println("=== NOVA META RECEBIDA ===");
+        System.out.println("Dados recebidos: " + dto.toString());
+        
+        com.proint.walletly.model.User usuarioLogado = securityUtils.getAuthenticatedUser();
+        Meta meta = metaMapper.toEntity(dto);
+        meta.setUser(usuarioLogado); // Força o usuário logado
+        Meta saved = metaRepository.save(meta);
+        return metaMapper.toDTO(saved);
     }
 
-    @Transactional
-    public MetaDTO save(MetaDTO metaDTO) {
-        User user = authService.getAuthenticatedUser();
-        Meta meta = metaMapper.toEntity(metaDTO);
-        meta.setUser(user);
-        
-        if (meta.getSavedValue() == null) {
-            meta.setSavedValue(BigDecimal.ZERO);
-        }
-        
-        Meta savedMeta = metaRepository.save(meta);
-        return metaMapper.toDTO(savedMeta);
+    public Optional<MetaDTO> findById(Long id) {
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        return metaRepository.findByIdAndUser(id, usuarioLogado)
+                .map(metaMapper::toDTO);
     }
 
-    @Transactional
-    public MetaDTO update(Long id, MetaDTO metaDTO) {
-        User user = authService.getAuthenticatedUser();
-        Meta meta = metaRepository.findById(id)
-                .filter(m -> m.getUser().getId().equals(user.getId()))
-                .orElseThrow(() -> new RuntimeException("Meta não encontrada ou acesso negado."));
-        
-        meta.setName(metaDTO.name());
-        meta.setGoalValue(metaDTO.goalValue());
-        
-        if (metaDTO.savedValue() != null) {
-            meta.setSavedValue(metaDTO.savedValue());
-        }
-        
-        return metaMapper.toDTO(metaRepository.save(meta));
+    public Page<MetaDTO> findAll(Pageable pageable) {
+        com.proint.walletly.model.User usuarioLogado = securityUtils.getAuthenticatedUser();
+        return metaRepository.findByUser(usuarioLogado, pageable)
+                .map(metaMapper::toDTO);
     }
 
-    @Transactional
-    public void delete(Long id) {
-        User user = authService.getAuthenticatedUser();
-        Meta meta = metaRepository.findById(id)
-                .filter(m -> m.getUser().getId().equals(user.getId()))
-                .orElseThrow(() -> new RuntimeException("Meta não encontrada ou acesso negado."));
+    public MetaDTO update(Long id, MetaDTO dto) {
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        Meta meta = metaRepository.findByIdAndUser(id, usuarioLogado)
+                .orElseThrow(() -> new EntityNotFoundException("Meta não encontrada"));
+        metaMapper.updateEntityFromDTO(dto, meta);
+        Meta updated = metaRepository.save(meta);
+        return metaMapper.toDTO(updated);
+    }
+
+    public void deleteById(Long id) {
+        User usuarioLogado = securityUtils.getAuthenticatedUser();
+        Meta meta = metaRepository.findByIdAndUser(id, usuarioLogado)
+                .orElseThrow(() -> new EntityNotFoundException("Meta não encontrada"));
         metaRepository.delete(meta);
     }
 }

@@ -1,0 +1,42 @@
+# Local context and machine-specific configuration
+contexto.md
+.env
+.env.*
+!.env.example
+!.env.template
+*.local
+
+# Secrets and credentials
+secrets/
+.aws/
+.ssh/
+credentials
+credentials.*
+*_credentials.json
+service-account*.json
+id_rsa*
+id_ed25519*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Personal financial data and local database backups
+*.ofx
+*.qfx
+*.dump
+*.backup
+*.bak
+walletlydb-before-flyway-repair.sql
+
+# Dependencies, generated output and logs
+node_modules/
+target/
+dist/
+*.log
+npm-debug.log*
+
+walletlydb-before-flyway-repair.sql
+resumo_desenvolvimento_hoje.md

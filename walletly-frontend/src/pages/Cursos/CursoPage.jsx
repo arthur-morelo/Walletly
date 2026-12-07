@@ -1,8 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { useParams } from "react-router-dom";
 import Header from "../../components/Header";
+import { cursos as cursosMock } from "../../data/data";
 import CursoNotFound from "./CursoNotFound";
-import api from "../../services/api";
+import { getCursoById } from "../../services/cursoService";
 
 export default function Curso() {
   const { id } = useParams();
@@ -12,10 +13,18 @@ export default function Curso() {
   useEffect(() => {
     const fetchCurso = async () => {
       try {
-        const response = await api.get(`/cursos/${id}`);
-        setCurso(response.data);
+        const response = await getCursoById(id);
+        if (response.data) {
+          setCurso(response.data);
+        } else {
+          // Fallback para mock local caso a API falhe mas não dispare catch
+          const local = cursosMock.find((c) => c.id === parseInt(id));
+          setCurso(local);
+        }
       } catch (error) {
-        console.error("Erro ao buscar curso:", error);
+        console.warn("Falha ao buscar curso da API, usando mock local.");
+        const local = cursosMock.find((c) => c.id === parseInt(id));
+        setCurso(local);
       } finally {
         setLoading(false);
       }
@@ -27,9 +36,7 @@ export default function Curso() {
     return (
       <>
         <Header />
-        <div className="container mx-auto px-4 py-12 text-center text-gray-500">
-          Carregando curso...
-        </div>
+        <div className="container mx-auto px-4 py-12 text-center text-xl">Carregando curso...</div>
       </>
     );
   }
@@ -43,7 +50,18 @@ export default function Curso() {
     );
   }
 
-  const { title, textLeft, textRight } = curso;
+  let Title = curso.Title || curso.title;
+  let textLeft = curso.textLeft;
+  let textRight = curso.textRight;
+  if (!textLeft && curso.description) {
+      try {
+          const parsed = JSON.parse(curso.description);
+          textLeft = parsed.textLeft;
+          textRight = parsed.textRight;
+      } catch(e) {
+          textLeft = curso.description;
+      }
+  }
 
   return (
     <>

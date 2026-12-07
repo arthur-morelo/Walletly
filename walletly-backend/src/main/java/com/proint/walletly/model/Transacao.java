@@ -26,6 +26,14 @@ public class Transacao {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @org.hibernate.envers.NotAudited
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "fk_extrato_history")
+    private ExtratoHistory extratoHistory;
+
+    @Column(name = "ofx_fitid", length = 255)
+    private String ofxFitid;
+
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "fk_conta", nullable = false)
     @NotNull(message = "A conta é obrigatória")
@@ -53,8 +61,4 @@ public class Transacao {
     @Column(name = "data_transacao", nullable = false)
     @NotNull(message = "A data da transação é obrigatória")
     private LocalDate dataTransacao;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "fk_extrato_history")
-    private ExtratoHistory extratoHistory;
 }

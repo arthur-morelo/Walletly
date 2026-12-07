@@ -1,19 +1,13 @@
-FROM eclipse-temurin:21-jdk-alpine
-
+FROM maven:3.9.9-eclipse-temurin-21-alpine AS build
 WORKDIR /app
 
-COPY pom.xml .
+COPY pom.xml ./
+COPY src ./src
+RUN mvn -B -Dmaven.test.skip=true package
 
-COPY .mvn/ .mvn/
-COPY mvnw .
-RUN chmod +x mvnw
-
-RUN ./mvnw dependency:go-offline
-
-COPY src/ src/
-
-RUN ./mvnw package -Dmaven.test.skip=true
-
-CMD ["java", "-jar", "target/walletly-0.0.1-SNAPSHOT.jar"]
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+COPY --from=build /app/target/walletly-0.0.1-SNAPSHOT.jar app.jar
 
 EXPOSE 8080
+CMD ["java", "-jar", "app.jar"]

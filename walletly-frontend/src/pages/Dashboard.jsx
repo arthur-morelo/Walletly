@@ -1,129 +1,145 @@
-import React, { useState, useEffect } from "react";
-import IncomeChart from "../components/IncomeChart";
-import ExpenseChart from "../components/ExpenseChart";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import DailyBalanceChart from "../components/DailyBalanceChart";
+import DailyBalanceTable from "../components/DailyBalanceTable";
+import IncomeExpenseChart from "../components/IncomeExpenseChart";
 import MonthlyResultsTable from "../components/MonthlyResultsTable";
 import Header from "../components/Header";
 import api from "../services/api";
 
+const formatCurrency = (value) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value ?? 0);
+
 const Dashboard = () => {
-  const [mesSelecionado, setMesSelecionado] = useState("AGO");
-  const [dadosGraficoMensal, setDadosGraficoMensal] = useState([]);
-  const [saldoAtual, setSaldoAtual] = useState(0);
+  const [dashboard, setDashboard] = useState(null);
+  const [extratos, setExtratos] = useState([]);
+  const [mesSelecionado, setMesSelecionado] = useState("");
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState(null);
+  const [error, setError] = useState("");
 
-  useEffect(() => {
-    async function carregarDados() {
+  const carregarDashboard = useCallback(async (mes = "") => {
+    setLoading(true);
+    setError("");
+    try {
+      const response = await api.get("/dashboard/ofx", {
+        params: mes ? { mes } : undefined,
+      });
+      setDashboard(response.data);
+      setMesSelecionado(response.data.mesSelecionado || "");
       try {
-        // Busca dados agrupados por mês para os gráficos
-        const responseGeral = await api.get("/dashboard/resumo-mensal");
-        console.log("Resumo Mensal:", responseGeral.data);
-        setDadosGraficoMensal(responseGeral.data);
-        setErrorMsg(null);
-
-        // Exemplo: Somar saldos de todas as contas para o Saldo Atual
-        const responseContas = await api.get("/contas");
-        const contas = Array.isArray(responseContas.data) ? responseContas.data : responseContas.data.content || [];
-        const total = contas.reduce((acc, conta) => acc + conta.saldoAtual, 0);
-        setSaldoAtual(total);
-
-        setLoading(false);
-      } catch (error) {
-        console.error("Erro ao carregar dados do dashboard:", error);
-        setErrorMsg(error.response ? "Erro API: " + error.response.status + " " + JSON.stringify(error.response.data) : "Erro de conexão: " + error.message);
-        setLoading(false);
+        const historyResponse = await api.get("/extratos/history");
+        setExtratos(historyResponse.data || []);
+      } catch {
+        setExtratos([]);
       }
+    } catch {
+      setError("Não foi possível carregar os dados do OFX. Verifique a conexão e tente novamente.");
+    } finally {
+      setLoading(false);
     }
-    carregarDados();
   }, []);
 
-  if (loading) {
-    return <div className="flex justify-center items-center h-screen">Carregando dados...</div>;
-  }
+  useEffect(() => {
+    carregarDashboard();
+  }, [carregarDashboard]);
+
+  const handleMonthChange = (event) => {
+    const month = event.target.value;
+    setMesSelecionado(month);
+    carregarDashboard(month);
+  };
+
+  const meses = dashboard?.meses || [];
+  const temTransacoesOfx = meses.length > 0;
+  const nomeMesSelecionado = meses.find((month) => month.chave === mesSelecionado)?.nome || "";
 
   return (
     <div className="min-h-screen bg-gray-100">
       <Header />
-
       <main className="container mx-auto p-8">
-        <div className="bg-white p-6 rounded-lg shadow-sm mb-6">
-          <h2 className="text-xl font-bold text-gray-800 mb-2">
-            Saldo Atual: R$ {saldoAtual.toFixed(2)}
-          </h2>
-          {errorMsg && (
-            <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative mb-4">
-              <strong className="font-bold">Ops! </strong>
-              <span className="block sm:inline">{errorMsg}</span>
-            </div>
-          )}
-          {(!dadosGraficoMensal || dadosGraficoMensal.length === 0) && !errorMsg && !loading && (
-            <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded relative mb-4">
-              Nenhuma transação encontrada. Você já fez o upload de um arquivo OFX no menu "Extratos"?
-            </div>
-          )}
-          <div className="flex flex-col md:flex-row md:items-center">
-            <div className="w-full md:w-2/3 h-80">
-              <h3 className="text-lg font-semibold mb-4 text-gray-700">
-                Ganhos por Mês (Receitas)
-              </h3>
-              <IncomeChart dados={dadosGraficoMensal} />
-            </div>
-            <div className="w-full md:w-1/3 mt-6 md:mt-0 md:ml-6">
-              <br />
-              <h3 className="text-lg font-semibold mb-4 text-gray-700">
-                Tabela de Ganhos
-              </h3>
-              <div className="w-full bg-gray-100 rounded-lg overflow-hidden max-h-80 overflow-y-auto">
-                <table className="min-w-full text-center divide-y divide-gray-300">
-                  <thead className="bg-gray-200">
-                    <tr><th className="py-2 px-4 text-sm font-semibold text-gray-600">Ganhos do Mês</th></tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {dadosGraficoMensal.map((item, index) => (
-                      <tr key={index}>
-                        <td className="py-2 text-sm text-gray-800">
-                          {item.mes} - R$ {item.ganhos.toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+        {loading ? (
+          <div className="flex justify-center items-center h-64" role="status">Carregando dados do OFX...</div>
+        ) : error ? (
+          <div className="bg-white p-6 rounded-lg shadow-md text-red-700" role="alert">{error}</div>
+        ) : !temTransacoesOfx ? (
+          <div className="bg-white p-6 rounded-lg shadow-md mb-8">
+            <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 px-4 py-3 rounded">
+              {extratos.length === 0 ? (
+                <>Nenhuma transação importada de OFX foi encontrada. Envie um arquivo em <Link to="/extrato" className="font-semibold underline">Extratos</Link> para preencher o dashboard.</>
+              ) : (
+                <>
+                  Há arquivo(s) no histórico, mas nenhum lançamento OFX foi encontrado para os gráficos. Confira o status e a mensagem de processamento em <Link to="/extrato" className="font-semibold underline">Extratos</Link>.
+                  {extratos[0]?.logMessage && <p className="mt-2 text-sm">Último processamento: {extratos[0].logMessage}</p>}
+                </>
+              )}
             </div>
           </div>
-        </div>
+        ) : (
+          <>
+            <div className="bg-white p-6 rounded-lg shadow-md mb-8">
+              <div className="mb-6">
+                <h2 className="text-xl font-bold text-gray-800">
+                  Resultado líquido importado: {formatCurrency(dashboard.resultadoLiquido)}
+                </h2>
+                <p className="mt-1 text-sm text-gray-500">
+                  Receitas menos despesas encontradas nos lançamentos OFX importados. Este valor não representa o saldo bancário atual.
+                </p>
+              </div>
 
-        <div className="bg-white p-6 rounded-lg shadow-md">
-          <div className="flex flex-col md:flex-row md:items-center">
-            <div className="w-full md:w-2/3 h-80">
-              <h3 className="text-lg font-semibold mb-4 text-gray-700">
-                Despesas por Mês (Gastos)
-              </h3>
-              <ExpenseChart dados={dadosGraficoMensal} />
-            </div>
-            <div className="w-full md:w-1/3 mt-6 md:mt-0 md:ml-6">
-              <h3 className="text-lg font-semibold mb-4 text-gray-700">
-                Tabela de Gastos
-              </h3>
-              <div className="w-full bg-gray-100 rounded-lg overflow-hidden max-h-80 overflow-y-auto">
-                <table className="min-w-full text-center divide-y divide-gray-300">
-                  <thead className="bg-gray-200">
-                    <tr><th className="py-2 px-4 text-sm font-semibold text-gray-600">Gastos do Mês</th></tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {dadosGraficoMensal.map((item, index) => (
-                      <tr key={index}>
-                        <td className="py-2 text-sm text-gray-800">
-                          {item.mes} - R$ {item.gastos.toFixed(2)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="flex flex-col md:flex-row md:items-center">
+                <div className="w-full md:w-2/3 h-80">
+                  <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h3 className="text-lg font-semibold text-gray-700">
+                      Resultado acumulado diário {nomeMesSelecionado && `— ${nomeMesSelecionado}`}
+                    </h3>
+                    <label className="flex items-center gap-2 text-sm text-gray-600">
+                      Mês
+                      <select
+                        className="p-1 rounded-md border border-gray-300 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        value={mesSelecionado}
+                        onChange={handleMonthChange}
+                      >
+                        {meses.map((month) => (
+                          <option key={month.chave} value={month.chave}>{month.nome}</option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  <p className="text-xs text-gray-500 mb-2">
+                    O acumulado começa em zero no primeiro dia do mês e soma as receitas e despesas importadas.
+                  </p>
+                  <DailyBalanceChart dados={dashboard.diario || []} />
+                </div>
+                <div className="w-full md:w-1/3 mt-6 md:mt-0 md:ml-6">
+                  <h3 className="text-lg font-semibold mb-4 text-gray-700">
+                    Resultado diário {nomeMesSelecionado && `em ${nomeMesSelecionado}`}
+                  </h3>
+                  <DailyBalanceTable dados={dashboard.diario || []} />
+                </div>
               </div>
             </div>
-          </div>
-        </div>
+
+            <div className="bg-white p-6 rounded-lg shadow-md">
+              <div className="flex flex-col md:flex-row md:items-center">
+                <div className="w-full md:w-2/3 h-80">
+                  <h3 className="text-lg font-semibold mb-4 text-gray-700">Receitas e despesas por mês</h3>
+                  <IncomeExpenseChart dados={meses.map((month) => ({
+                    name: month.nome,
+                    receitas: Number(month.receitas),
+                    despesas: Number(month.despesas),
+                  }))} />
+                </div>
+                <div className="w-full md:w-1/3 mt-6 md:mt-0 md:ml-6">
+                  <h3 className="text-lg font-semibold mb-4 text-gray-700">Resultado líquido mensal</h3>
+                  <MonthlyResultsTable dados={meses.map((month) => ({
+                    mes: month.nome,
+                    valor: Number(month.valor),
+                  }))} />
+                </div>
+              </div>
+            </div>
+          </>
+        )}
       </main>
     </div>
   );

@@ -10,6 +10,20 @@ services:
       POSTGRES_PASSWORD: 'postgres'
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d walletlydb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - walletly-network
+
+  mailpit:
+    image: axllent/mailpit:v1.27
+    container_name: walletly-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
     networks:
       - walletly-network
 
@@ -21,11 +35,23 @@ services:
     ports:
       - "8080:8080"
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/walletly
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/walletlydb
       SPRING_DATASOURCE_USERNAME: postgres
       SPRING_DATASOURCE_PASSWORD: postgres
+      MAIL_HOST: ${MAIL_HOST:-mailpit}
+      MAIL_PORT: ${MAIL_PORT:-1025}
+      MAIL_USERNAME: ${MAIL_USERNAME:-}
+      MAIL_PASSWORD: ${MAIL_PASSWORD:-}
+      MAIL_SMTP_AUTH: ${MAIL_SMTP_AUTH:-false}
+      MAIL_SMTP_STARTTLS: ${MAIL_SMTP_STARTTLS:-false}
+      MAIL_FROM: ${MAIL_FROM:-walletly@localhost}
+      WALLETLY_FRONTEND_URL: ${WALLETLY_FRONTEND_URL:-http://localhost:5173}
+      WALLETLY_FLYWAY_REPAIR_ON_STARTUP: ${WALLETLY_FLYWAY_REPAIR_ON_STARTUP:-false}
     networks:
       - walletly-network
 
